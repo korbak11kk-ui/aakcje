@@ -1,0 +1,107 @@
+import streamlit as st
+import yfinance as yf
+import pandas as pd
+import matplotlib.pyplot as plt
+import json
+import os
+from datetime import datetime
+
+PORTFOLIO_FILE = "portfolio.json"
+
+# Ładowanie portfolio
+if os.path.exists(PORTFOLIO_FILE):
+    with open(PORTFOLIO_FILE, 'r') as f:
+        portfolio = json.load(f)
+else:
+    portfolio = {}
+
+st.set_page_config(page_title="Monitor Akcji", layout="wide")
+st.title("🤑 Twój Monitor Cen Akcji")
+
+st.sidebar.header("Dodaj / Edytuj akcję (max 20)")
+symbol_input = st.sidebar.text_input("Symbol lub nazwa spółki (np. AAPL lub Apple)")
+purchase_price = st.sidebar.number_input("Cena zakupu", min_value=0.0, value=0.0)
+quantity = st.sidebar.number_input("Liczba akcji (do 8 miejsc)", min_value=0.0, value=0.0, format="%.8f")
+currency = st.sidebar.selectbox("Waluta", ["USD", "EUR"])
+
+if st.sidebar.button("Dodaj / Aktualizuj"):
+    if symbol_input:
+        try:
+            ticker = yf.Ticker(symbol_input.upper())
+            info = ticker.info
+            symbol = info.get('symbol', symbol_input.upper())
+        except:
+            symbol = symbol_input.upper()
+
+        if len(portfolio) >= 20 and symbol not in portfolio:
+            st.sidebar.error("Maksimum 20 spółek!")
+        else:
+            portfolio[symbol] = {"purchase": purchase_price, "quantity": quantity, "currency": currency}
+            with open(PORTFOLIO_FILE, 'w') as f:
+                json.dump(portfolio, f)
+            st.sidebar.success(f"Dodano/Zaktualizowano {symbol}")
+            st.rerun()
+
+if st.button("🔔 Odśwież wszystkie ceny"):
+    with st.spinner("Pobieranie aktualnych cen..."):
+        for symbol in portfolio:
+            try:
+                data = yf.Ticker(symbol).history(period="1d")
+                if not data.empty:
+                    portfolio[symbol]["current"] = round(data['Close'].iloc[-1], 2)
+            except:
+                pass
+        with open(PORTFOLIO_FILE, 'w') as f:
+            json.dump(portfolio, f)
+    st.success("Ceny odświeżone!")
+
+# Tabela portfolio
+if portfolio:
+    data_list = []
+    total_value = 0
+    total_profit = 0
+    for symbol, info in portfolio.items():
+        current = info.get("current", 0.0)
+        value = info["quantity"] * current
+        profit = info["quantity"] * (current - info["purchase"])
+        total_value += value
+        total_profit += profit
+        data_list.append({
+            "Symbol": symbol,
+            "Cena zakupu": f"{info['purchase']:.2f} {info['currency']}",
+            "Liczba": f"{info['quantity']:.8f}",
+            "Aktualna cena": f"{current:.2f} {info['currency']}",
+            "Wartość": f"{value:.2f} {info['currency']}",
+            "Zysk/Strata": f"{profit:+.2f} {info['currency']}"
+        })
+
+    df = pd.DataFrame(data_list)
+    st.dataframe(df, use_container_width=True)
+
+    col1, col2 = st.columns(2)
+    col1.metric("Całkowita wartość", f"{total_value:.2f} USD/EUR")
+    col2.metric("Całkowity zysk/strata", f"{total_profit:+.2f} USD/EUR")
+
+    # Eksport do Excel
+    if st.button("📊 Eksport do Excel"):
+        df.to_excel("moje_portfolio.xlsx", index=False)
+        st.success("Plik moje_portfolio.xlsx gotowy do pobrania poniżej!")
+        st.download_button("Pobierz Excel", data=open("moje_portfolio.xlsx", "rb").read(), file_name="portfolio.xlsx")
+
+    # Wykres wybranej akcji
+    selected = st.selectbox("Wybierz akcję do wykresu (ostatni rok)", list(portfolio.keys()))
+    if selected:
+        with st.spinner("Ładowanie wykresu..."):
+            data = yf.download(selected, period="1y")
+            if not data.empty:
+                fig, ax = plt.subplots()
+                ax.plot(data.index, data['Close'], label="Cena zamknięcia")
+                ax.set_title(f"Wykres {selected} - ostatni rok")
+                ax.set_ylabel("Cena")
+                ax.grid(True)
+                ax.legend()
+                st.pyplot(fig)
+else:
+    st.info("Dodaj pierwszą akcję w panelu po lewej!")
+
+st.caption(f"Ostatnia aktualizacja: {datetime.now().strftime('%Y-%m-%d %H:%M')}")
